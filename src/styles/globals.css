@@ -121,6 +121,14 @@ textarea {
 .entry-body ul:last-child {
   margin-bottom: 0;
 }
+/* v0.15 行级清单：圆圈勾选在前、原点/序号在后，不要默认的 disc 缩进 */
+.entry-body ul.checklist {
+  padding-left: 0;
+  list-style: none;
+}
+.entry-body ul.checklist li + li {
+  margin-top: 3px;
+}
 .entry-body a {
   color: var(--c-accent);
   text-decoration: underline;

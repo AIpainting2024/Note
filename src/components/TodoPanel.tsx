@@ -2,6 +2,7 @@ import { ChevronRight, CircleCheck, CircleDashed, Clock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isOverdueRed } from "../lib/entries";
 import { api, errorText } from "../lib/api";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { dueLabel, shortDay } from "../lib/dates";
 import type { Entry, TodoGroup } from "../lib/types";
@@ -148,7 +149,7 @@ function TodoItem({
         <Checkbox checked={false} size="sm" onCheckedChange={onToggle} ariaLabel="完成待办" />
       </div>
       <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
-        <p className="line-clamp-2 text-[12.5px] leading-snug text-ink">{entry.content}</p>
+        <p className="line-clamp-2 text-[12.5px] leading-snug text-ink">{entryTitle(entry.content)}</p>
         <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-faint">
           {due && (
             <span

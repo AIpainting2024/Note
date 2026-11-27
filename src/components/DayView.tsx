@@ -3,6 +3,7 @@ import { EntryList } from "./EntryList";
 import { isEffectivelyDone } from "../lib/entries";
 import { useDayEntries, useTodosRange } from "../hooks/useEntries";
 import { api } from "../lib/api";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { dueLabel, slotOf, TIME_SLOTS } from "../lib/dates";
 import type { Entry } from "../lib/types";
@@ -94,10 +95,10 @@ function DayChip({ entry }: { entry: Entry }) {
             ? "border-l-danger bg-danger/10 text-ink"
             : "border-l-accent bg-accent-soft text-ink",
       )}
-      title={entry.content}
+      title={entryTitle(entry.content)}
     >
       {done ? <Check size={11} className="mt-0.5 shrink-0" /> : <Clock size={11} className="mt-0.5 shrink-0 opacity-70" />}
-      <span className="line-clamp-2">{entry.content}</span>
+      <span className="line-clamp-2">{entryTitle(entry.content)}</span>
     </button>
   );
 }

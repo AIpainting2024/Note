@@ -2,11 +2,14 @@ import { GripVertical, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { imageFromClipboard, insertImageMarker, uploadImageFile } from "../lib/attachments";
+import { pruneTrailingEmptyItems, toggleListLine } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { dueLabel, timeOf } from "../lib/dates";
+import { Markdown } from "../lib/markdown";
 import type { Entry } from "../lib/types";
 import { useProjects } from "../stores/projects";
 import { useUI } from "../stores/ui";
+import { ListTextarea } from "./ListTextarea";
 import { Checkbox } from "./ui/Checkbox";
 
 /** 右侧任务详情：字段编辑 + 子任务清单（勾选 / 添加 / 改名 / 拖动排序 / 删除） */
@@ -17,6 +20,7 @@ export function TaskDetail() {
   const projects = useProjects((s) => s.items);
 
   const [title, setTitle] = useState("");
+  const [editingBody, setEditingBody] = useState(false);
   const [children, setChildren] = useState<Entry[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +30,7 @@ export function TaskDetail() {
 
   useEffect(() => {
     setTitle(entry?.content ?? "");
+    setEditingBody(false);
     setError(null);
     setDraft("");
   }, [entry?.id, entry?.content]);
@@ -73,6 +78,24 @@ export function TaskDetail() {
     } catch (err) {
       setError(errorText(err));
     }
+  };
+
+  /** v0.15：正文改成「渲染 + 双击编辑」，保存时清掉末尾空清单项 */
+  const commitBody = async () => {
+    const next = pruneTrailingEmptyItems(title).trim();
+    setEditingBody(false);
+    if (!next || next === entry.content) {
+      setTitle(entry.content);
+      return;
+    }
+    await patch({ content: next });
+  };
+
+  /** v0.15：勾选正文里的清单项（只改该行，不动父任务状态） */
+  const toggleBodyItem = async (lineIndex: number, _done: boolean) => {
+    const next = toggleListLine(entry.content, lineIndex);
+    if (next === entry.content) return;
+    await patch({ content: next });
   };
 
   const toggleComplete = async (checked: boolean) => {
@@ -173,21 +196,34 @@ export function TaskDetail() {
           <div className="mt-1">
             <Checkbox checked={done} ariaLabel="完成状态" onCheckedChange={(v) => void toggleComplete(v)} />
           </div>
-          <textarea
-            value={title}
-            rows={Math.min(8, title.split("\n").length + 1)}
-            onPaste={(e) => void pasteImage(e)}
-            onChange={(e) => setTitle(e.target.value)}
-            onBlur={() => {
-              const next = title.trim();
-              if (next && next !== entry.content) void patch({ content: next });
-              else setTitle(entry.content);
-            }}
-            className={cn(
-              "min-w-0 flex-1 bg-transparent text-[13.5px] leading-relaxed text-ink focus:outline-none",
-              done && "text-ink-faint line-through",
-            )}
-          />
+          {editingBody ? (
+            <ListTextarea
+              value={title}
+              autoFocus
+              rows={1}
+              ariaLabel="编辑任务正文"
+              onPaste={(e) => void pasteImage(e)}
+              onChange={setTitle}
+              onSave={() => void commitBody()}
+              onBlur={() => void commitBody()}
+              onEscape={() => {
+                setTitle(entry.content);
+                setEditingBody(false);
+              }}
+              className={cn("min-w-0 flex-1 text-[13.5px] leading-relaxed", done && "text-ink-faint line-through")}
+            />
+          ) : (
+            <div
+              title="双击编辑正文"
+              onDoubleClick={() => setEditingBody(true)}
+              className={cn(
+                "min-w-0 flex-1 cursor-text text-[13.5px] leading-relaxed text-ink",
+                done && "text-ink-faint line-through",
+              )}
+            >
+              <Markdown text={entry.content} onToggleItem={toggleBodyItem} />
+            </div>
+          )}
         </div>
 
         <div className="mt-3 space-y-2 border-t border-line pt-3">

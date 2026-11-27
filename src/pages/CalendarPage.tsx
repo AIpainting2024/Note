@@ -8,6 +8,7 @@ import { WeekGrid } from "../components/WeekGrid";
 import { Button } from "../components/ui/Button";
 import { useDayEntries, useTodosRange } from "../hooks/useEntries";
 import { api, errorText } from "../lib/api";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { addDays, humanDay, relativeDayLabel, shortDay, timeOf, todayStr, weekDays } from "../lib/dates";
 import type { CalendarMode, Entry } from "../lib/types";
@@ -260,7 +261,7 @@ function TrashList({
         items.map((entry) => (
           <div key={entry.id} className="flex items-start gap-3 rounded-lg border border-line bg-panel px-3.5 py-2.5">
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 text-[13px] text-ink-muted">{entry.content}</p>
+              <p className="line-clamp-2 text-[13px] text-ink-muted">{entryTitle(entry.content)}</p>
               <p className="mt-0.5 text-[11.5px] text-ink-faint">
                 {shortDay(entry.day)} {timeOf(entry.createdAt)} 删除
               </p>

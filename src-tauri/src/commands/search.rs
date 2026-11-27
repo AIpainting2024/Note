@@ -107,6 +107,57 @@ pub fn make_snippet(content: &str, query: &str) -> String {
     }
 }
 
+/// 去掉清单标记（v0.15）：正文里的 `- [ ] 内容` / `1. [x] 内容` 在摘要里只留文字，
+/// 行与行之间用一个空格连接，避免搜索结果里露出语法。
+pub fn strip_checklist_prefixes(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    for (index, line) in content.split('\n').enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(strip_one_line(line));
+    }
+    out
+}
+
+fn strip_one_line(line: &str) -> &str {
+    let trimmed = line.trim_start();
+
+    // 无序：`- 内容` / `* 内容` / `+ 内容`
+    for marker in ["- ", "* ", "+ "] {
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            return strip_checkbox(rest).unwrap_or(rest);
+        }
+    }
+
+    // 有序：`12. 内容` / `12) 内容`
+    let digits = trimmed
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    if digits > 0 && digits < trimmed.len() {
+        let rest = &trimmed[digits..];
+        for marker in [". ", ") "] {
+            if let Some(rest) = rest.strip_prefix(marker) {
+                return strip_checkbox(rest).unwrap_or(rest);
+            }
+        }
+    }
+
+    line.trim()
+}
+
+/// `[ ] 内容` / `[x] 内容` → `内容`
+fn strip_checkbox(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('[')?;
+    let mut chars = rest.chars();
+    let flag = chars.next()?;
+    if flag != ' ' && flag != 'x' && flag != 'X' {
+        return None;
+    }
+    let rest = chars.as_str().strip_prefix(']')?;
+    Some(rest.strip_prefix(' ').unwrap_or(rest))
+}
+
 /// 搜索核心逻辑：空串直接返回空数组（不是错误）。
 pub async fn search_entries_core(
     pool: &SqlitePool,
@@ -139,7 +190,8 @@ pub async fn search_entries_core(
     let mut hits: Vec<SearchHit> = rows
         .into_iter()
         .map(|row| {
-            let snippet = make_snippet(&row.entry.content, keyword);
+            // v0.15：摘要里不带 `- [ ]` 这类清单语法
+            let snippet = make_snippet(&strip_checklist_prefixes(&row.entry.content), keyword);
             SearchHit {
                 entry: row.entry,
                 parent_content: row.parent_content,
@@ -191,6 +243,18 @@ mod tests {
         assert_eq!(s, "Hello \u{1}World\u{2}");
         let s = make_snippet("没有命中", "xyz");
         assert!(!s.contains('\u{1}'));
+    }
+
+    #[test]
+    fn strip_checklist_prefixes_removes_markers() {
+        assert_eq!(
+            strip_checklist_prefixes("整理周报\n- [ ] 汇总记录\n- [x] 补口径\n1. [ ] 第一步"),
+            "整理周报 汇总记录 补口径 第一步"
+        );
+        // 没有勾选框的裸列表也去掉标记
+        assert_eq!(strip_checklist_prefixes("- 买牛奶\n2) 买鸡蛋"), "买牛奶 买鸡蛋");
+        // 普通正文原样保留（只做 trim）
+        assert_eq!(strip_checklist_prefixes("  普通一行  "), "普通一行");
     }
 
     #[test]

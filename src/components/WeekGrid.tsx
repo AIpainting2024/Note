@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { isEffectivelyDone } from "../lib/entries";
 import { useTodosRange } from "../hooks/useEntries";
 import { api, errorText } from "../lib/api";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { dueLabel, parseDay, slotOf, TIME_SLOTS, todayStr, WEEKDAYS, weekDays } from "../lib/dates";
 import type { Entry } from "../lib/types";
@@ -142,11 +143,11 @@ function TodoChip({ entry, onClick }: { entry: Entry; onClick: () => void }) {
               ? "border-l-warn bg-warn/10 text-ink"
               : "border-l-accent bg-accent-soft text-ink",
       )}
-      title={`${entry.content}${entry.dueTime ? ` · ${entry.dueTime}` : ""}`}
+      title={`${entryTitle(entry.content)}${entry.dueTime ? ` · ${entry.dueTime}` : ""}`}
     >
       <span className="flex items-start gap-1">
         {done ? <Check size={10} className="mt-1 shrink-0" /> : <Clock size={10} className="mt-1 shrink-0 opacity-70" />}
-        <span className="line-clamp-2">{entry.content}</span>
+        <span className="line-clamp-2">{entryTitle(entry.content)}</span>
       </span>
     </button>
   );

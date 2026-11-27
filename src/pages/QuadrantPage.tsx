@@ -1,6 +1,7 @@
 import { Check, Grid2x2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import type { Entry } from "../lib/types";
 import { useUI } from "../stores/ui";
@@ -141,7 +142,7 @@ export function QuadrantPage() {
                         entry.completedAt ? "text-ink-faint line-through" : "text-ink",
                       )}
                     >
-                      {entry.content}
+                      {entryTitle(entry.content)}
                     </button>
                     <button
                       type="button"
@@ -175,7 +176,7 @@ export function QuadrantPage() {
               onDragStart={() => setDragId(entry.id)}
               className="flex max-w-[260px] items-center gap-1 rounded-md border border-line bg-panel px-2 py-1 text-[12px] text-ink"
             >
-              <span className="truncate">{entry.content}</span>
+              <span className="truncate">{entryTitle(entry.content)}</span>
               <span className="flex shrink-0 gap-0.5">
                 {QUADRANTS.map((q) => (
                   <button

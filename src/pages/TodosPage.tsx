@@ -4,6 +4,7 @@ import { isOverdueRed } from "../lib/entries";
 import { PageHeader } from "../components/PageHeader";
 import { Checkbox } from "../components/ui/Checkbox";
 import { api, errorText } from "../lib/api";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { dueLabel, shortDay } from "../lib/dates";
 import { projectHex } from "../lib/projects";
@@ -110,7 +111,7 @@ export function TodosPage() {
                   key={entry.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`查看任务详情：${entry.content}`}
+                  aria-label={`查看任务详情：${entryTitle(entry.content)}`}
                   onClick={() => setSelectedEntry(active ? null : entry)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
@@ -139,7 +140,7 @@ export function TodosPage() {
                         done && "text-ink-faint line-through",
                       )}
                     >
-                      {entry.content}
+                      {entryTitle(entry.content)}
                     </p>
                     <div className="mt-1 flex items-center gap-2.5 text-[11.5px] text-ink-faint">
                       {entry.projectName && (

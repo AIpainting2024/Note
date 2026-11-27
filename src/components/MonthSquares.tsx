@@ -1,6 +1,7 @@
 import { endOfMonth, endOfWeek, eachDayOfInterval, format, isSameMonth, startOfMonth, startOfWeek } from "date-fns";
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import type { Entry } from "../lib/types";
 import { Checkbox } from "./ui/Checkbox";
@@ -152,9 +153,9 @@ export function MonthSquares({ anchor, items, loading, onOpenDay, onAdd, onToggl
                         "min-w-0 flex-1 truncate text-left text-[11px] leading-snug hover:underline",
                         entry.completedAt ? "text-ink-faint line-through" : "text-ink",
                       )}
-                      title={entry.content}
+                      title={entryTitle(entry.content)}
                     >
-                      {entry.content}
+                      {entryTitle(entry.content)}
                     </button>
                   </div>
                 ))}

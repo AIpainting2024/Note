@@ -5,7 +5,9 @@ import { PageHeader } from "../components/PageHeader";
 import { ProjectDialog } from "../components/ProjectDialog";
 import { Button } from "../components/ui/Button";
 import { api, errorText } from "../lib/api";
+import { pruneTrailingEmptyItems } from "../lib/checklist";
 import { cn } from "../lib/cn";
+import { ListTextarea } from "../components/ListTextarea";
 import { PROJECT_STATUS_LABEL, projectHex } from "../lib/projects";
 import type { Entry } from "../lib/types";
 import { useProjects } from "../stores/projects";
@@ -29,7 +31,7 @@ export function ProjectPage() {
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState(false);
   const addProjectId = useUI((s) => s.addProjectId);
-  const addInput = useRef<HTMLInputElement>(null);
+  const addInput = useRef<HTMLTextAreaElement>(null);
 
   // 点侧边栏里的任务时，录入框跟着切到该任务所属项目并聚焦（需求 3）
   useEffect(() => {
@@ -88,7 +90,7 @@ export function ProjectPage() {
   const doneItems = items.filter((entry) => entry.completedAt);
 
   const addTask = async () => {
-    const content = draft.trim();
+    const content = pruneTrailingEmptyItems(draft).trim();
     if (!content || !projectId) return;
     try {
       await api.createEntry(content, { isTodo: true, projectId });
@@ -189,18 +191,23 @@ export function ProjectPage() {
         {error && <p className="mb-2 text-[12px] text-danger">{error}</p>}
 
         {tab === "tasks" && (
-          <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 py-1.5">
-            <Plus size={13} className="shrink-0 text-ink-faint" />
-            <input
-              ref={addInput}
-              value={draft}
-              placeholder={project ? `添加到「${project.name}」，回车确认` : "添加任务，回车确认"}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) void addTask();
-              }}
-              className="h-6 w-full bg-transparent text-[13px] text-ink placeholder:text-ink-faint focus:outline-none"
-            />
+          <div className="mb-2 rounded-lg border border-line bg-panel px-2.5 py-1.5 transition-colors focus-within:border-accent/60">
+            <div className="flex items-start gap-1.5">
+              <Plus size={13} className="mt-[5px] shrink-0 text-ink-faint" />
+              <ListTextarea
+                inputRef={addInput}
+                value={draft}
+                rows={1}
+                ariaLabel="添加任务"
+                placeholder={project ? `添加到「${project.name}」` : "添加任务"}
+                onChange={setDraft}
+                onSave={() => void addTask()}
+                className="text-[13px] leading-relaxed"
+              />
+            </div>
+            <p className="mt-0.5 pl-[19px] text-[11px] text-ink-faint">
+              回车换行自动加清单标记（• 或 1.）· Ctrl+Enter 保存
+            </p>
           </div>
         )}
 

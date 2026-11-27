@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Clock, ListChecks } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isOverdueRed } from "../lib/entries";
 import { api, errorText } from "../lib/api";
+import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { dueLabel } from "../lib/dates";
 import { projectHex } from "../lib/projects";
@@ -100,7 +101,7 @@ export function SidebarProject({
             useUI.getState().setView(targetProject == null ? "inbox" : "project");
           }}
           className="min-w-0 flex-1 text-left"
-          title={task.content}
+          title={entryTitle(task.content)}
         >
           <span
             className={cn(
@@ -108,7 +109,7 @@ export function SidebarProject({
               isDone ? "text-sidebar-ink-faint line-through" : "text-sidebar-ink",
             )}
           >
-            {task.content}
+            {entryTitle(task.content)}
           </span>
           {(due || childTotal > 0) && (
             <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-sidebar-ink-faint">

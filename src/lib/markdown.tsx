@@ -1,5 +1,8 @@
+import { Check } from "lucide-react";
 import React from "react";
 import { attachmentSrc, useAttachmentVersion } from "./attachments";
+import { markerText, parseListLine, type ListLine } from "./checklist";
+import { cn } from "./cn";
 
 const INLINE =
   /(!\[[^\]\n]*\]\([^)\n]+\))|(\*\*[^*\n]+\*\*)|(`[^`\n]+`)|(\[[^\]\n]+\]\([^)\n]+\))|(\*[^*\n]+\*)/g;
@@ -70,26 +73,101 @@ function renderInline(text: string): React.ReactNode[] {
   return nodes;
 }
 
-/** 轻 Markdown：仅支持加粗、斜体、行内代码、链接、无序列表，不做 HTML 注入。 */
-export function Markdown({ text }: { text: string }) {
+/** 清单项前面的圆圈勾选（v0.15）：勾上后整行划线变灰 */
+function CircleCheck({
+  done,
+  onToggle,
+}: {
+  done: boolean;
+  onToggle?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={done}
+      aria-label={done ? "取消勾选清单项" : "勾选清单项"}
+      disabled={!onToggle}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle?.();
+      }}
+      className={cn(
+        "mt-[3px] flex h-[13px] w-[13px] shrink-0 items-center justify-center rounded-full border transition-colors",
+        done ? "border-accent bg-accent text-white" : "border-line bg-panel",
+        onToggle && !done && "hover:border-ink-faint",
+        !onToggle && "cursor-default",
+      )}
+    >
+      {done && <Check size={9} strokeWidth={3} />}
+    </button>
+  );
+}
+
+type MarkdownProps = {
+  text: string;
+  /** 提供时清单项的圆圈可点；不提供则只读 */
+  onToggleItem?: (lineIndex: number, done: boolean) => void;
+};
+
+type ListEntry = { type: "plain" | "check"; text: string; line: ListLine | null; index: number };
+
+/** 轻 Markdown：加粗、斜体、行内代码、链接、无序列表、行级清单，不做 HTML 注入。 */
+export function Markdown({ text, onToggleItem }: MarkdownProps) {
   const lines = text.split("\n");
   const blocks: React.ReactNode[] = [];
-  let listItems: string[] = [];
+  let list: ListEntry[] = [];
+  let listType: "plain" | "check" | null = null;
   let key = 0;
 
   const flushList = () => {
-    if (listItems.length === 0) return;
+    if (list.length === 0) return;
+    const isCheck = listType === "check";
     blocks.push(
-      <ul key={`ul${key++}`}>
-        {listItems.map((item, idx) => (
-          <li key={idx}>{renderInline(item)}</li>
-        ))}
+      <ul
+        key={`ul${key++}`}
+        className={isCheck ? "checklist" : undefined}
+      >
+        {list.map((item) =>
+          isCheck && item.line ? (
+            <li key={`li${item.index}`} className="flex items-start gap-1.5">
+              <CircleCheck
+                done={item.line.done}
+                onToggle={
+                  onToggleItem
+                    ? () => onToggleItem(item.index, !item.line!.done)
+                    : undefined
+                }
+              />
+              <span className="w-3 shrink-0 pt-[1px] text-right text-[11.5px] leading-[1.5] text-ink-faint">
+                {markerText(item.line)}
+              </span>
+              <span
+                className={cn(
+                  "min-w-0 flex-1",
+                  item.line.done && "text-ink-faint line-through",
+                )}
+              >
+                {renderInline(item.line.text)}
+              </span>
+            </li>
+          ) : (
+            <li key={`li${item.index}`}>{renderInline(item.text)}</li>
+          ),
+        )}
       </ul>,
     );
-    listItems = [];
+    list = [];
+    listType = null;
   };
 
-  for (const line of lines) {
+  const push = (type: "plain" | "check", entry: ListEntry) => {
+    if (listType && listType !== type) flushList();
+    listType = type;
+    list.push(entry);
+  };
+
+  lines.forEach((line, index) => {
     const imageLine = IMAGE_LINE.exec(line.trim());
     if (imageLine) {
       flushList();
@@ -98,18 +176,25 @@ export function Markdown({ text }: { text: string }) {
           <AttachmentImg src={imageLine[2]} alt={imageLine[1]} />
         </div>,
       );
-      continue;
+      return;
+    }
+
+    const checklistLine = parseListLine(line);
+    if (checklistLine) {
+      push("check", { type: "check", text: checklistLine.text, line: checklistLine, index });
+      return;
     }
 
     const listMatch = /^\s*[-*]\s+(.*)$/.exec(line);
     if (listMatch) {
-      listItems.push(listMatch[1]);
-      continue;
+      push("plain", { type: "plain", text: listMatch[1], line: null, index });
+      return;
     }
+
     flushList();
-    if (line.trim() === "") continue;
+    if (line.trim() === "") return;
     blocks.push(<p key={`p${key++}`}>{renderInline(line)}</p>);
-  }
+  });
   flushList();
 
   return <div className="entry-body">{blocks}</div>;

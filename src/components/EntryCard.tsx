@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { isOverdueRed } from "../lib/entries";
 import { api, errorText } from "../lib/api";
+import { pruneTrailingEmptyItems, toggleListLine } from "../lib/checklist";
 import {
   imageFromClipboard,
   insertImageMarker,
@@ -26,6 +27,7 @@ import { projectHex } from "../lib/projects";
 import type { Entry } from "../lib/types";
 import { useUI } from "../stores/ui";
 import { Checkbox } from "./ui/Checkbox";
+import { ListTextarea } from "./ListTextarea";
 
 type Props = {
   entry: Entry;
@@ -48,15 +50,6 @@ export function EntryCard({ entry, onChange }: Props) {
   useEffect(() => {
     if (!editing) setDraft(entry.content);
   }, [entry.content, editing]);
-
-  // 进入编辑态时按内容高度撑开（v0.7：不出现滚动条）
-  useEffect(() => {
-    if (!editing) return;
-    const el = textarea.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [editing]);
 
   // 正文里可能有 att:<id> 图片标记，先把地址取回来（缓存命中会触发重渲染）
   useEffect(() => {
@@ -106,9 +99,14 @@ export function EntryCard({ entry, onChange }: Props) {
   }, [showDue]);
 
   const commit = async (content: string) => {
+    const next = pruneTrailingEmptyItems(content);
+    if (next === entry.content) {
+      setSaveState("idle");
+      return;
+    }
     setSaveState("saving");
     try {
-      await api.updateEntry(entry.id, { content });
+      await api.updateEntry(entry.id, { content: next });
       setSaveState("saved");
       useUI.getState().bumpRevision();
     } catch (err) {
@@ -125,6 +123,19 @@ export function EntryCard({ entry, onChange }: Props) {
   const patch = async (data: Parameters<typeof api.updateEntry>[1]) => {
     try {
       await api.updateEntry(entry.id, data);
+      useUI.getState().bumpRevision();
+      onChange();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  /** v0.15：勾选正文里的清单项（只改写该行的 [ ] / [x]，不动父任务状态） */
+  const toggleItem = async (lineIndex: number, _done: boolean) => {
+    const next = toggleListLine(entry.content, lineIndex);
+    if (next === entry.content) return;
+    try {
+      await api.updateEntry(entry.id, { content: next });
       useUI.getState().bumpRevision();
       onChange();
     } catch (err) {
@@ -195,19 +206,26 @@ export function EntryCard({ entry, onChange }: Props) {
         <div className="min-w-0 flex-1">
           {editing ? (
             <>
-            <textarea
-              ref={textarea}
+            <ListTextarea
+              inputRef={textarea}
               value={draft}
               autoFocus
               rows={1}
+              ariaLabel="编辑任务正文"
               onPaste={(e) => void pasteImage(e)}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                scheduleSave(e.target.value);
-                // v0.7：随内容自动向下扩展，不出现滚动条
-                const el = e.currentTarget;
-                el.style.height = "auto";
-                el.style.height = `${el.scrollHeight}px`;
+              onChange={(next) => {
+                setDraft(next);
+                scheduleSave(next);
+              }}
+              onSave={() => {
+                window.clearTimeout(timer.current);
+                if (draft.trim() && draft !== entry.content) void commit(draft.trim());
+                setEditing(false);
+              }}
+              onEscape={() => {
+                window.clearTimeout(timer.current);
+                setDraft(entry.content);
+                setEditing(false);
               }}
               onBlur={() => {
                 window.clearTimeout(timer.current);
@@ -215,15 +233,7 @@ export function EntryCard({ entry, onChange }: Props) {
                 else setDraft(entry.content);
                 setEditing(false);
               }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Escape") {
-                  window.clearTimeout(timer.current);
-                  setDraft(entry.content);
-                  setEditing(false);
-                }
-              }}
-              className="w-full resize-none overflow-hidden bg-transparent text-[13.5px] leading-relaxed text-ink focus:outline-none"
+              className="text-[13.5px] leading-relaxed"
             />
             <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-faint">
               <button
@@ -239,7 +249,7 @@ export function EntryCard({ entry, onChange }: Props) {
             </>
           ) : (
             <div className={cn("text-[13.5px] leading-relaxed", done && "text-ink-faint line-through")}>
-              <Markdown text={entry.content} />
+              <Markdown text={entry.content} onToggleItem={toggleItem} />
             </div>
           )}
 

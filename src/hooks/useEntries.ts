@@ -101,3 +101,37 @@ export function useTodosRange(start: string, end: string) {
 
   return { todos, loading, error };
 }
+
+/**
+ * 日历区间（v0.16）：录入日或截止日落在区间内的顶层内容，
+ * 不含子任务、不含保密项目。周视图用它补齐「没设截止日的记录」。
+ */
+export function useCalendarRange(start: string, end: string) {
+  const revision = useUI((s) => s.revision);
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    api
+      .listCalendarRange(start, end)
+      .then((list) => {
+        if (!alive) return;
+        setEntries(list);
+        setError(null);
+      })
+      .catch((err) => {
+        if (alive) setError(errorText(err));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [start, end, revision]);
+
+  return { entries, loading, error };
+}

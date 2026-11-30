@@ -182,6 +182,8 @@ pub const DEFAULT_THEME: &str = "system";
 pub const DEFAULT_SIDEBAR_THEME: &str = "default";
 /// 番茄钟结束提示方式（v0.12）：dialog / animation / badge
 pub const DEFAULT_POMODORO_ALERT: &str = "dialog";
+/// 任务清单序号样式（v0.16）：bullet(圆点) / number(阿拉伯数字)
+pub const DEFAULT_CHECKLIST_STYLE: &str = "bullet";
 pub const DEFAULT_AUTO_BACKUP: bool = true;
 pub const DEFAULT_AUTO_BACKUP_KEEP: i64 = 14;
 /// 全局快速记录快捷键（v0.3 起 = capture）。
@@ -205,6 +207,10 @@ fn default_sidebar_theme() -> String {
 
 fn default_pomodoro_alert() -> String {
     DEFAULT_POMODORO_ALERT.to_string()
+}
+
+fn default_checklist_style() -> String {
+    DEFAULT_CHECKLIST_STYLE.to_string()
 }
 
 fn default_auto_backup() -> bool {
@@ -251,6 +257,9 @@ pub struct Settings {
     /// v0.12 番茄钟结束提示：dialog / animation / badge
     #[serde(default = "default_pomodoro_alert")]
     pub pomodoro_alert: String,
+    /// v0.16 任务录入的清单序号样式：bullet（圆点）/ number（阿拉伯数字）
+    #[serde(default = "default_checklist_style")]
+    pub checklist_style: String,
     #[serde(default = "default_auto_backup")]
     pub auto_backup: bool,
     #[serde(default = "default_auto_backup_keep")]

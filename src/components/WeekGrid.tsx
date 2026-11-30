@@ -1,36 +1,56 @@
 import { Check, Clock } from "lucide-react";
 import { useMemo } from "react";
 import { isEffectivelyDone } from "../lib/entries";
-import { useTodosRange } from "../hooks/useEntries";
+import { useCalendarRange } from "../hooks/useEntries";
 import { api, errorText } from "../lib/api";
 import { entryTitle } from "../lib/checklist";
 import { cn } from "../lib/cn";
-import { dueLabel, parseDay, slotOf, TIME_SLOTS, todayStr, WEEKDAYS, weekDays } from "../lib/dates";
+import { dueLabel, parseDay, slotOf, TIME_SLOTS, timeOf, todayStr, WEEKDAYS, weekDays } from "../lib/dates";
 import type { Entry } from "../lib/types";
 import { useUI } from "../stores/ui";
 
 const ROWS = [{ key: "allDay", label: "全天" }, ...TIME_SLOTS.map((s) => ({ key: s.key, label: s.label }))];
+/** 「记录」区每列最多先显示几条，超出的折叠成「还有 N 条」 */
+const RECORDS_VISIBLE = 3;
 
 type Props = {
   day: string;
   onOpenDay: (day: string) => void;
 };
 
-/** 周视图：7 列 × (全天 + 4 个时段)，待办按截止时间落位，拖到别的日期即改期 */
+/**
+ * 周视图（v0.16 起与月视图口径一致）：
+ * - 有截止日的任务：按截止时间落在对应日期列的时间段里，可拖到别的日期改期；
+ * - 没有截止日的内容（记录 / 任务）：按**录入日**落在那一列最下方的「记录」区。
+ */
 export function WeekGrid({ day, onOpenDay }: Props) {
   const days = useMemo(() => weekDays(day), [day]);
-  const { todos, loading, error } = useTodosRange(days[0], days[6]);
+  const { entries, loading, error } = useCalendarRange(days[0], days[6]);
   const today = todayStr();
 
   const byDay = useMemo(() => {
     const map = new Map<string, Entry[]>();
     for (const d of days) map.set(d, []);
-    for (const t of todos) {
-      if (!t.dueDate) continue;
-      map.get(t.dueDate)?.push(t);
+    for (const e of entries) {
+      if (!e.dueDate) continue;
+      map.get(e.dueDate)?.push(e);
     }
     return map;
-  }, [todos, days]);
+  }, [entries, days]);
+
+  // 没设截止日：按录入日归类（与月视图同一规则）
+  const recordsByDay = useMemo(() => {
+    const map = new Map<string, Entry[]>();
+    for (const d of days) map.set(d, []);
+    for (const e of entries) {
+      if (e.dueDate) continue;
+      map.get(e.day)?.push(e);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    }
+    return map;
+  }, [entries, days]);
 
   const moveTo = async (entryId: number, targetDay: string) => {
     try {
@@ -77,7 +97,7 @@ export function WeekGrid({ day, onOpenDay }: Props) {
           );
         })}
 
-        {/* 时间轴行 */}
+        {/* 时间轴行：只放有截止日的任务 */}
         {ROWS.map((row) => (
           <div key={row.key} className="contents">
             <div className="border-b border-line/60 px-1 py-1.5 text-right text-[10px] text-ink-faint">
@@ -110,10 +130,57 @@ export function WeekGrid({ day, onOpenDay }: Props) {
             })}
           </div>
         ))}
+
+        {/* 记录区：没设截止日的内容，按录入日陈列（与月视图一致） */}
+        <div className="contents">
+          <div className="border-b border-line/60 px-1 py-1.5 text-right text-[10px] text-ink-faint">
+            记录
+          </div>
+          {days.map((d) => {
+            const list = recordsByDay.get(d) ?? [];
+            return (
+              <div
+                key={`${d}-records`}
+                className={cn(
+                  "min-h-[46px] border-b border-r border-line/60 p-1",
+                  d === today && "bg-accent-soft/20",
+                )}
+              >
+                {list.slice(0, RECORDS_VISIBLE).map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    onClick={() => onOpenDay(d)}
+                    title={`${entryTitle(e.content)} · ${timeOf(e.createdAt)}`}
+                    className={cn(
+                      "block w-full truncate text-left text-[11px] leading-snug hover:underline",
+                      e.completedAt ? "text-ink-faint line-through" : "text-ink-muted hover:text-ink",
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className="mr-1 inline-block h-[4px] w-[4px] shrink-0 rounded-full bg-ink-faint/70 align-middle"
+                    />
+                    {entryTitle(e.content)}
+                  </button>
+                ))}
+                {list.length > RECORDS_VISIBLE && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDay(d)}
+                    className="text-[10.5px] text-ink-faint hover:text-accent"
+                  >
+                    还有 {list.length - RECORDS_VISIBLE} 条
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <p className="px-1 pt-2 text-[11px] text-ink-faint">
-        提示：把待办拖到别的日期列即可改期；点日期表头进入当天视图。
+        提示：有截止日的任务可拖到别的日期列改期；没有截止日的内容按录入日放在最下方「记录」区；点任意格子进入当天视图。
       </p>
     </div>
   );

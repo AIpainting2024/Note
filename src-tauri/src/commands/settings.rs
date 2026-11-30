@@ -11,9 +11,10 @@ use sqlx::SqlitePool;
 use tauri::State;
 
 use crate::db::models::{
-    Settings, DEFAULT_AUTO_BACKUP_KEEP, DEFAULT_DAILY_DIGEST_ENABLED, DEFAULT_DAILY_DIGEST_TIME,
-    DEFAULT_GLOBAL_SHORTCUT, DEFAULT_MAIN_SHORTCUT, DEFAULT_REMIND_BEFORE_MINUTES,
-    DEFAULT_POMODORO_ALERT, DEFAULT_SEARCH_SHORTCUT, DEFAULT_SIDEBAR_THEME, DEFAULT_THEME,
+    Settings, DEFAULT_AUTO_BACKUP_KEEP, DEFAULT_CHECKLIST_STYLE, DEFAULT_DAILY_DIGEST_ENABLED,
+    DEFAULT_DAILY_DIGEST_TIME, DEFAULT_GLOBAL_SHORTCUT, DEFAULT_MAIN_SHORTCUT,
+    DEFAULT_REMIND_BEFORE_MINUTES, DEFAULT_POMODORO_ALERT, DEFAULT_SEARCH_SHORTCUT,
+    DEFAULT_SIDEBAR_THEME, DEFAULT_THEME,
 };
 use crate::db::{load_settings_map, parse_time, parse_timestamp, set_setting, tomorrow_midnight};
 use crate::AppState;
@@ -26,6 +27,8 @@ pub const SIDEBAR_THEMES: [&str; 9] = [
 ];
 /// 允许的番茄钟结束提示方式（v0.12）。
 pub const POMODORO_ALERTS: [&str; 3] = ["dialog", "animation", "badge"];
+/// 允许的清单序号样式（v0.16）：圆点 / 阿拉伯数字。
+pub const CHECKLIST_STYLES: [&str; 2] = ["bullet", "number"];
 /// 自动备份保留份数的上限，防止用户误填天文数字。
 pub const MAX_BACKUP_KEEP: i64 = 365;
 /// `remindBeforeMinutes` 的合法取值；0 = 关闭截止前提醒。
@@ -57,6 +60,11 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         .map(|v| v.trim().to_string())
         .filter(|v| POMODORO_ALERTS.contains(&v.as_str()))
         .unwrap_or_else(|| DEFAULT_POMODORO_ALERT.to_string());
+    let checklist_style = map
+        .get("checklist_style")
+        .map(|v| v.trim().to_string())
+        .filter(|v| CHECKLIST_STYLES.contains(&v.as_str()))
+        .unwrap_or_else(|| DEFAULT_CHECKLIST_STYLE.to_string());
     let auto_backup = map_bool(&map, "auto_backup", crate::db::models::DEFAULT_AUTO_BACKUP);
     let auto_backup_keep = map
         .get("auto_backup_keep")
@@ -95,6 +103,7 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         theme,
         sidebar_theme,
         pomodoro_alert,
+        checklist_style,
         auto_backup,
         auto_backup_keep,
         global_shortcut,
@@ -133,6 +142,13 @@ pub async fn save_settings_core(
             POMODORO_ALERTS.join(" / ")
         ));
     }
+    let checklist_style = settings.checklist_style.trim().to_string();
+    if !CHECKLIST_STYLES.contains(&checklist_style.as_str()) {
+        return Err(format!(
+            "清单序号样式无效：{checklist_style}（可选 {}）",
+            CHECKLIST_STYLES.join(" / ")
+        ));
+    }
     let auto_backup_keep = settings.auto_backup_keep.clamp(1, MAX_BACKUP_KEEP);
     let global_shortcut = settings.global_shortcut.trim().to_string();
     if global_shortcut.is_empty() {
@@ -168,10 +184,11 @@ pub async fn save_settings_core(
         return Err(format!("静音截止时间格式无效：{value}"));
     }
 
-    let pairs: [(&str, String); 11] = [
+    let pairs: [(&str, String); 12] = [
         ("theme", theme),
         ("sidebar_theme", sidebar_theme),
         ("pomodoro_alert", pomodoro_alert),
+        ("checklist_style", checklist_style),
         ("auto_backup", if settings.auto_backup { "true" } else { "false" }.to_string()),
         ("auto_backup_keep", auto_backup_keep.to_string()),
         ("global_shortcut", global_shortcut),
@@ -268,6 +285,7 @@ mod tests {
             theme: "dark".into(),
             sidebar_theme: "bamboo".into(),
             pomodoro_alert: "animation".into(),
+            checklist_style: "number".into(),
             auto_backup: false,
             auto_backup_keep: 30,
             global_shortcut: "CommandOrControl+Alt+W".into(),
@@ -299,6 +317,8 @@ mod tests {
         assert_eq!(settings.muted_until, None);
         assert_eq!(settings.data_dir, dir.display().to_string());
         assert_eq!(settings.last_backup_at, None);
+        // v0.16 清单序号默认圆点
+        assert_eq!(settings.checklist_style, "bullet");
         cleanup_test_pool(pool, dir).await;
     }
 
@@ -401,6 +421,23 @@ mod tests {
         let mut fixture = settings_fixture();
         fixture.muted_until = Some("明天".into());
         assert!(save_settings_core(&pool, fixture, &dir).await.is_err());
+
+        cleanup_test_pool(pool, dir).await;
+    }
+
+    #[tokio::test]
+    async fn checklist_style_roundtrip_and_validation() {
+        let (pool, dir) = test_pool().await;
+
+        let mut fixture = settings_fixture();
+        fixture.checklist_style = "bullet".into();
+        let saved = save_settings_core(&pool, fixture, &dir).await.unwrap();
+        assert_eq!(saved.checklist_style, "bullet");
+
+        let mut fixture = settings_fixture();
+        fixture.checklist_style = "roman".into();
+        let err = save_settings_core(&pool, fixture, &dir).await.unwrap_err();
+        assert!(err.contains("清单序号样式无效"), "错误信息应为中文：{err}");
 
         cleanup_test_pool(pool, dir).await;
     }

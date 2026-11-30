@@ -110,6 +110,29 @@ export function entryTitle(content: string): string {
   return "";
 }
 
+/**
+ * 整段转换样式（v0.16）：把所有清单行统一成 `kind`。
+ * 转数字时按连续块重新编号 1、2、3；转圆点时去掉序号。
+ */
+export function convertListStyle(content: string, kind: ListKind): string {
+  let counter = 0;
+  return content
+    .split("\n")
+    .map((line) => {
+      const parsed = parseListLine(line);
+      if (!parsed) {
+        counter = 0;
+        return line;
+      }
+      if (kind === "number") {
+        counter += 1;
+        return buildListLine({ ...parsed, kind, number: counter });
+      }
+      return buildListLine({ ...parsed, kind, number: null });
+    })
+    .join("\n");
+}
+
 /** 翻转第 index 行的勾选状态；不是清单行时原样返回 */
 export function toggleListLine(content: string, index: number): string {
   const lines = content.split("\n");
@@ -154,7 +177,11 @@ export function checklistProgress(content: string): { total: number; done: numbe
  * - 空清单项 → 退出清单（删掉标记，留一个空行）
  * - 其它（标题/段落）→ 开始一个新的清单项
  */
-export function insertListBreak(content: string, caret: number): { value: string; caret: number } {
+export function insertListBreak(
+  content: string,
+  caret: number,
+  defaultKind: ListKind = CHECKLIST_CONFIG.defaultKind,
+): { value: string; caret: number } {
   const safe = clamp(caret, 0, content.length);
   const lineStart = content.lastIndexOf("\n", Math.max(0, safe - 1)) + 1;
   const nextBreak = content.indexOf("\n", safe);
@@ -206,8 +233,11 @@ export function insertListBreak(content: string, caret: number): { value: string
     };
   }
 
-  // 普通行（标题/段落）：开始清单
-  const nextPrefix = `${CHECKLIST_CONFIG.bulletPrefix}[${CHECKLIST_CONFIG.uncheckedBox}] `;
+  // 普通行（标题/段落）：按当前选择的样式开始清单
+  const nextPrefix =
+    defaultKind === "number"
+      ? `1${CHECKLIST_CONFIG.numberSuffix}[${CHECKLIST_CONFIG.uncheckedBox}] `
+      : `${CHECKLIST_CONFIG.bulletPrefix}[${CHECKLIST_CONFIG.uncheckedBox}] `;
   return {
     value: `${content.slice(0, safe)}\n${nextPrefix}${content.slice(safe)}`,
     caret: safe + 1 + nextPrefix.length,

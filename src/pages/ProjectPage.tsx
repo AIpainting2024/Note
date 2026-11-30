@@ -5,9 +5,10 @@ import { PageHeader } from "../components/PageHeader";
 import { ProjectDialog } from "../components/ProjectDialog";
 import { Button } from "../components/ui/Button";
 import { api, errorText } from "../lib/api";
-import { pruneTrailingEmptyItems } from "../lib/checklist";
+import { convertListStyle, pruneTrailingEmptyItems, type ListKind } from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { ListTextarea } from "../components/ListTextarea";
+import { useSettingsStore } from "../stores/settings";
 import { PROJECT_STATUS_LABEL, projectHex } from "../lib/projects";
 import type { Entry } from "../lib/types";
 import { useProjects } from "../stores/projects";
@@ -32,6 +33,18 @@ export function ProjectPage() {
   const [editing, setEditing] = useState(false);
   const addProjectId = useUI((s) => s.addProjectId);
   const addInput = useRef<HTMLTextAreaElement>(null);
+
+  // v0.16：录入序号样式（圆点 / 阿拉伯数字），选择存在本机设置里
+  const settings = useSettingsStore((s) => s.settings);
+  const saveSettings = useSettingsStore((s) => s.save);
+  const markerKind: ListKind = settings?.checklistStyle === "number" ? "number" : "bullet";
+
+  const changeStyle = (kind: ListKind) => {
+    if (kind === markerKind) return;
+    // 整段转换：已写好的清单行一起改成新样式（数字会重排 1、2、3）
+    setDraft((prev) => convertListStyle(prev, kind));
+    void saveSettings({ checklistStyle: kind });
+  };
 
   // 点侧边栏里的任务时，录入框跟着切到该任务所属项目并聚焦（需求 3）
   useEffect(() => {
@@ -191,23 +204,48 @@ export function ProjectPage() {
         {error && <p className="mb-2 text-[12px] text-danger">{error}</p>}
 
         {tab === "tasks" && (
-          <div className="mb-2 rounded-lg border border-line bg-panel px-2.5 py-1.5 transition-colors focus-within:border-accent/60">
-            <div className="flex items-start gap-1.5">
-              <Plus size={13} className="mt-[5px] shrink-0 text-ink-faint" />
-              <ListTextarea
-                inputRef={addInput}
-                value={draft}
-                rows={1}
-                ariaLabel="添加任务"
-                placeholder={project ? `添加到「${project.name}」` : "添加任务"}
-                onChange={setDraft}
-                onSave={() => void addTask()}
-                className="text-[13px] leading-relaxed"
-              />
+          <div className="mb-2">
+            <div className="mb-1 flex items-center gap-1 text-[11px] text-ink-faint">
+              <span className="mr-0.5">序号</span>
+              {(
+                [
+                  { key: "bullet", label: "• 圆点" },
+                  { key: "number", label: "1. 数字" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={markerKind === item.key}
+                  onClick={() => changeStyle(item.key)}
+                  className={cn(
+                    "rounded border px-1.5 py-0.5 transition-colors",
+                    markerKind === item.key
+                      ? "border-accent/60 bg-accent-soft font-medium text-accent"
+                      : "border-line hover:bg-panel hover:text-ink",
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+              <span className="ml-auto">回车换行加标记 · Ctrl+Enter 保存</span>
             </div>
-            <p className="mt-0.5 pl-[19px] text-[11px] text-ink-faint">
-              回车换行自动加清单标记（• 或 1.）· Ctrl+Enter 保存
-            </p>
+            <div className="rounded-lg border border-line bg-panel px-2.5 py-1.5 transition-colors focus-within:border-accent/60">
+              <div className="flex items-start gap-1.5">
+                <Plus size={13} className="mt-[5px] shrink-0 text-ink-faint" />
+                <ListTextarea
+                  inputRef={addInput}
+                  value={draft}
+                  rows={1}
+                  ariaLabel="添加任务"
+                  markerKind={markerKind}
+                  placeholder={project ? `添加到「${project.name}」` : "添加任务"}
+                  onChange={setDraft}
+                  onSave={() => void addTask()}
+                  className="text-[13px] leading-relaxed"
+                />
+              </div>
+            </div>
           </div>
         )}
 

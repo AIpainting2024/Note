@@ -91,6 +91,8 @@ export type Settings = {
   sidebarTheme: string;
   /** v0.12 番茄钟结束提示：dialog 弹窗 / animation 动画 / badge 红点 */
   pomodoroAlert: PomodoroAlert;
+  /** v0.16 任务录入的清单序号样式：bullet 圆点 / number 阿拉伯数字 */
+  checklistStyle: "bullet" | "number";
   autoBackup: boolean;
   autoBackupKeep: number;
   globalShortcut: string;

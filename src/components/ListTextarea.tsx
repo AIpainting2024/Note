@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { insertListBreak } from "../lib/checklist";
+import { insertListBreak, type ListKind } from "../lib/checklist";
 import { cn } from "../lib/cn";
 
 type Props = {
@@ -16,6 +16,8 @@ type Props = {
   rows?: number;
   ariaLabel?: string;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** 回车新起清单时用哪种样式（圆点 / 数字） */
+  markerKind?: ListKind;
 };
 
 /**
@@ -36,6 +38,7 @@ export function ListTextarea({
   rows = 1,
   ariaLabel,
   inputRef,
+  markerKind = "bullet",
 }: Props) {
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? localRef;
@@ -103,7 +106,7 @@ export function ListTextarea({
           const start = el.selectionStart ?? value.length;
           const end = el.selectionEnd ?? start;
           const base = start === end ? value : value.slice(0, start) + value.slice(end);
-          const { value: next, caret } = insertListBreak(base, start);
+          const { value: next, caret } = insertListBreak(base, start, markerKind);
           pendingCaret.current = caret;
           onChange(next);
         }

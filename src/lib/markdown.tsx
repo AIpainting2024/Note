@@ -1,7 +1,7 @@
 import { Check } from "lucide-react";
 import React from "react";
 import { attachmentSrc, useAttachmentVersion } from "./attachments";
-import { markerText, parseListLine, type ListLine } from "./checklist";
+import { itemKey, markerText, parseListLine, type ListLine } from "./checklist";
 import { cn } from "./cn";
 
 const INLINE =
@@ -106,14 +106,16 @@ function CircleCheck({
 
 type MarkdownProps = {
   text: string;
-  /** 提供时清单项的圆圈可点；不提供则只读 */
-  onToggleItem?: (lineIndex: number, done: boolean) => void;
+  /** 行级清单的勾选状态（键是条目文字）；缺省表示不显示圆圈 */
+  itemStates?: Record<string, boolean>;
+  /** 提供时清单项的圆圈可点（只有待办才传）；不提供则按普通列表渲染 */
+  onToggleItem?: (text: string, done: boolean) => void;
 };
 
 type ListEntry = { type: "plain" | "check"; text: string; line: ListLine | null; index: number };
 
 /** 轻 Markdown：加粗、斜体、行内代码、链接、无序列表、行级清单，不做 HTML 注入。 */
-export function Markdown({ text, onToggleItem }: MarkdownProps) {
+export function Markdown({ text, itemStates, onToggleItem }: MarkdownProps) {
   const lines = text.split("\n");
   const blocks: React.ReactNode[] = [];
   let list: ListEntry[] = [];
@@ -130,27 +132,33 @@ export function Markdown({ text, onToggleItem }: MarkdownProps) {
       >
         {list.map((item) =>
           isCheck && item.line ? (
-            <li key={`li${item.index}`} className="flex items-start gap-1.5">
-              <CircleCheck
-                done={item.line.done}
-                onToggle={
-                  onToggleItem
-                    ? () => onToggleItem(item.index, !item.line!.done)
-                    : undefined
-                }
-              />
-              <span className="w-3 shrink-0 pt-[1px] text-right text-[11.5px] leading-[1.5] text-ink-faint">
-                {markerText(item.line)}
-              </span>
-              <span
-                className={cn(
-                  "min-w-0 flex-1",
-                  item.line.done && "text-ink-faint line-through",
-                )}
-              >
-                {renderInline(item.line.text)}
-              </span>
-            </li>
+            (() => {
+              const line = item.line;
+              const done = itemStates?.[itemKey(line.text)] ?? line.done;
+              return (
+                <li key={`li${item.index}`} className="flex items-start gap-1.5">
+                  <CircleCheck
+                    done={done}
+                    onToggle={
+                      onToggleItem
+                        ? () => onToggleItem(itemKey(line.text), !done)
+                        : undefined
+                    }
+                  />
+                  <span className="w-3 shrink-0 pt-[1px] text-right text-[11.5px] leading-[1.5] text-ink-faint">
+                    {markerText(line)}
+                  </span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1",
+                      done && "text-ink-faint line-through",
+                    )}
+                  >
+                    {renderInline(line.text)}
+                  </span>
+                </li>
+              );
+            })()
           ) : (
             <li key={`li${item.index}`}>{renderInline(item.text)}</li>
           ),
@@ -180,8 +188,14 @@ export function Markdown({ text, onToggleItem }: MarkdownProps) {
     }
 
     const checklistLine = parseListLine(line);
-    if (checklistLine) {
-      push("check", { type: "check", text: checklistLine.text, line: checklistLine, index });
+    if (checklistLine && onToggleItem) {
+      // 只有待办（传了 onToggleItem）才画圆圈并吃掉序号
+      push("check", {
+        type: "check",
+        text: checklistLine.text,
+        line: checklistLine,
+        index,
+      });
       return;
     }
 

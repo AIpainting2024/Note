@@ -13,7 +13,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { isOverdueRed } from "../lib/entries";
 import { api, errorText } from "../lib/api";
-import { pruneTrailingEmptyItems, toggleListLine } from "../lib/checklist";
+import {
+  parseItemStates,
+  pruneItemStates,
+  pruneTrailingEmptyItems,
+  serializeItemStates,
+} from "../lib/checklist";
 import {
   imageFromClipboard,
   insertImageMarker,
@@ -104,9 +109,14 @@ export function EntryCard({ entry, onChange }: Props) {
       setSaveState("idle");
       return;
     }
+    // 删行/改字后清掉失效的勾选状态
+    const states = pruneItemStates(parseItemStates(entry.itemDone), next);
     setSaveState("saving");
     try {
-      await api.updateEntry(entry.id, { content: next });
+      await api.updateEntry(entry.id, {
+        content: next,
+        itemDone: serializeItemStates(states),
+      });
       setSaveState("saved");
       useUI.getState().bumpRevision();
     } catch (err) {
@@ -130,12 +140,13 @@ export function EntryCard({ entry, onChange }: Props) {
     }
   };
 
-  /** v0.15：勾选正文里的清单项（只改写该行的 [ ] / [x]，不动父任务状态） */
-  const toggleItem = async (lineIndex: number, _done: boolean) => {
-    const next = toggleListLine(entry.content, lineIndex);
-    if (next === entry.content) return;
+  /** v0.17：勾选正文里的清单项（状态存在 itemDone；不动父任务状态） */
+  const toggleItem = async (text: string, done: boolean) => {
+    const states = { ...parseItemStates(entry.itemDone) };
+    if (done) states[text] = true;
+    else delete states[text];
     try {
-      await api.updateEntry(entry.id, { content: next });
+      await api.updateEntry(entry.id, { itemDone: serializeItemStates(states) });
       useUI.getState().bumpRevision();
       onChange();
     } catch (err) {
@@ -249,7 +260,11 @@ export function EntryCard({ entry, onChange }: Props) {
             </>
           ) : (
             <div className={cn("text-[13.5px] leading-relaxed", done && "text-ink-faint line-through")}>
-              <Markdown text={entry.content} onToggleItem={toggleItem} />
+              <Markdown
+                text={entry.content}
+                itemStates={entry.isTodo ? parseItemStates(entry.itemDone) : undefined}
+                onToggleItem={entry.isTodo ? toggleItem : undefined}
+              />
             </div>
           )}
 

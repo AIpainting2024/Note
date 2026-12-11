@@ -152,6 +152,7 @@ pub async fn connect(paths: &Paths) -> Result<SqlitePool, String> {
     let pool = build_pool(&paths.db_path).await?;
     run_migrations(&pool).await?;
     ensure_default_settings(&pool).await?;
+    normalize_legacy_items(&pool).await?;
     Ok(pool)
 }
 
@@ -193,6 +194,105 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
         .run(pool)
         .await
         .map_err(|e| format!("数据库迁移失败：{e}"))
+}
+
+/// 旧版清单行：把 `- [ ] 文字` / `1. [x] 文字` 解析成（改写后的行、条目文字、是否完成）。
+/// 只认 App 自己生成的两种写法；`[ 2]` 这类用户手改的畸形行原样保留。
+fn parse_legacy_item_line(line: &str) -> Option<(String, String, bool)> {
+    let indent_len = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let (indent, rest) = line.split_at(indent_len);
+
+    // 1) 圆点：- * + 后跟一个空格
+    let (prefix, body) = if let Some(body) = rest
+        .strip_prefix("- ")
+        .or_else(|| rest.strip_prefix("* "))
+        .or_else(|| rest.strip_prefix("+ "))
+    {
+        (format!("{indent}- "), body)
+    } else {
+        // 2) 数字：1. / 1) 后跟一个空格
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        let tail = &rest[digits.len()..];
+        let body = tail
+            .strip_prefix(". ")
+            .or_else(|| tail.strip_prefix(") "))?;
+        (format!("{indent}{digits}. "), body)
+    };
+
+    // 3) 勾选框：[ ] / [x] / [X]，后面可选一个空格
+    let after = body.strip_prefix('[')?;
+    let mut chars = after.chars();
+    let flag = chars.next()?;
+    if chars.next()? != ']' {
+        return None;
+    }
+    let done = match flag {
+        ' ' => false,
+        'x' | 'X' => true,
+        _ => return None,
+    };
+    let rest = chars.as_str();
+    let text = rest.strip_prefix(' ').unwrap_or(rest).to_string();
+    Some((format!("{prefix}{text}"), text, done))
+}
+
+/// 把一整段旧格式正文转成新格式：返回（新正文、已完成条目的文字列表）。
+/// 空文字的勾选行（历史脏数据）保持原样，避免生成没有内容的条目。
+pub fn convert_legacy_content(content: &str) -> (String, Vec<String>) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut done_items: Vec<String> = Vec::new();
+    for line in content.split('\n') {
+        match parse_legacy_item_line(line) {
+            Some((converted, text, done)) if !text.trim().is_empty() => {
+                if done {
+                    // 键统一 trim：前端 itemKey() 也是 trim，带缩进/多空格的旧行才能对上
+                    done_items.push(text.trim().to_string());
+                }
+                lines.push(converted);
+            }
+            _ => lines.push(line.to_string()),
+        }
+    }
+    (lines.join("\n"), done_items)
+}
+
+/// v0.17 启动迁移：把正文里的 `[ ]` / `[x]` 搬进 `item_done`，正文只留干净的清单行。
+/// 幂等：转换后正文里不再出现这两种写法，下次启动不会再处理。
+pub async fn normalize_legacy_items(pool: &SqlitePool) -> Result<(), String> {
+    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, content, item_done FROM entries \
+         WHERE content LIKE '%[ ]%' OR content LIKE '%[x]%' OR content LIKE '%[X]%'",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("读取旧格式清单失败：{e}"))?;
+
+    for (id, content, existing) in rows {
+        let (converted, done_items) = convert_legacy_content(&content);
+        if converted == content {
+            continue;
+        }
+        let mut states: HashMap<String, bool> = existing
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<HashMap<String, bool>>(raw).ok())
+            .unwrap_or_default();
+        for item in done_items {
+            states.insert(item, true);
+        }
+        let json = serde_json::to_string(&states)
+            .map_err(|e| format!("生成清单勾选状态失败：{e}"))?;
+        sqlx::query("UPDATE entries SET content = ?1, item_done = ?2 WHERE id = ?3")
+            .bind(&converted)
+            .bind(&json)
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("迁移旧格式清单失败：{e}"))?;
+    }
+    Ok(())
 }
 
 /// 首次启动时补上默认设置；已存在的值不会被覆盖。
@@ -470,6 +570,65 @@ mod tests {
         assert!(normalize_due_time(Some("25:00".into())).is_err());
         assert!(parse_time("09:30").is_some());
         assert!(parse_time("9点").is_none());
+    }
+
+    #[test]
+    fn legacy_checklist_lines_convert_to_plain_text() {
+        let (content, done) = convert_legacy_content(
+            "个人计划\n- [ ] 甲\n- [x] 乙\n1. [ ] 丙\n2) [X] 丁\n普通 - [ ] 行内不算",
+        );
+        assert_eq!(
+            content,
+            "个人计划\n- 甲\n- 乙\n1. 丙\n2. 丁\n普通 - [ ] 行内不算"
+        );
+        assert_eq!(done, vec!["乙".to_string(), "丁".to_string()]);
+    }
+
+    #[test]
+    fn legacy_checklist_keeps_odd_lines_untouched() {
+        // 用户手改的畸形行、空条目都不动，避免误伤
+        let (content, done) = convert_legacy_content("- [ 2] 水电费\n- [x]\n  - [ ] 缩进");
+        assert_eq!(content, "- [ 2] 水电费\n- [x]\n  - 缩进");
+        assert!(done.is_empty());
+    }
+
+    #[test]
+    fn legacy_checklist_state_key_is_trimmed() {
+        // 前端 itemKey() 会 trim，勾选状态的键必须一致，否则勾选对不上
+        let (_, done) = convert_legacy_content("- [x]   多空格条目  ");
+        assert_eq!(done, vec!["多空格条目".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn normalize_moves_legacy_state_into_item_done() {
+        let (pool, dir) = test_pool().await;
+        sqlx::query(
+            "INSERT INTO entries (day, content, is_todo, created_at, updated_at) \
+             VALUES ('2026-12-01', '- [ ] 甲\n- [x] 乙', 1, '2026-12-01T09:00:00', '2026-12-01T09:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        normalize_legacy_items(&pool).await.unwrap();
+        let (content, item_done): (String, Option<String>) =
+            sqlx::query_as("SELECT content, item_done FROM entries")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(content, "- 甲\n- 乙");
+        assert_eq!(item_done.as_deref(), Some("{\"乙\":true}"));
+
+        // 幂等：再跑一次不会改动
+        normalize_legacy_items(&pool).await.unwrap();
+        let again: (String, Option<String>) =
+            sqlx::query_as("SELECT content, item_done FROM entries")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(again, (content, item_done));
+
+        cleanup_test_pool(pool, dir).await;
     }
 
     #[tokio::test]

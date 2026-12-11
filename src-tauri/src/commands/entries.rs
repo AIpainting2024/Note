@@ -20,7 +20,8 @@ use crate::{emit_entries_changed, AppState, QUICK_WINDOW_LABEL};
 pub const ENTRY_COLUMNS: &str = "id, day, content, is_todo, due_date, due_time, completed_at, \
                                  is_pinned, is_deleted, created_at, updated_at, \
                                  project_id, parent_id, project_name, project_color, \
-                                 child_total, child_done, sort_order, quadrant, project_is_secret";
+                                 child_total, child_done, sort_order, quadrant, project_is_secret, \
+                                 item_done";
 
 /// 记录查询的“数据源”（v0.4）。
 ///
@@ -37,6 +38,7 @@ pub const ENTRY_SOURCE: &str = "\
            e.is_pinned AS is_pinned, e.is_deleted AS is_deleted, e.created_at AS created_at, \
            e.updated_at AS updated_at, e.project_id AS project_id, e.parent_id AS parent_id, \
            e.quadrant AS quadrant, COALESCE(p.is_secret, 0) AS project_is_secret, \
+           e.item_done AS item_done, \
            p.name AS project_name, p.color AS project_color, \
            NULLIF((SELECT COUNT(*) FROM entries c \
                    WHERE c.parent_id = e.id AND c.is_deleted = 0), 0) AS child_total, \
@@ -266,6 +268,7 @@ pub async fn update_entry_core(
         due_time = None;
     }
     let is_pinned = patch.is_pinned.unwrap_or(existing.is_pinned);
+    let item_done = patch.item_done.or(existing.item_done);
     let project_id = match patch.project_id {
         Some(value) => value,
         None => existing.project_id,
@@ -277,7 +280,7 @@ pub async fn update_entry_core(
 
     sqlx::query(
         "UPDATE entries SET content = ?1, is_todo = ?2, due_date = ?3, due_time = ?4, \
-         is_pinned = ?5, project_id = ?6, updated_at = ?7 WHERE id = ?8",
+         is_pinned = ?5, project_id = ?6, updated_at = ?7, item_done = ?8 WHERE id = ?9",
     )
     .bind(&content)
     .bind(is_todo)
@@ -286,6 +289,7 @@ pub async fn update_entry_core(
     .bind(is_pinned)
     .bind(project_id)
     .bind(&now)
+    .bind(item_done.as_deref())
     .bind(id)
     .execute(&mut *tx)
     .await

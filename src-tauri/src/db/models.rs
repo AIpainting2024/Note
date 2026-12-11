@@ -50,6 +50,10 @@ pub struct Entry {
     /// 锁定时前端据此把这些记录从所有列表剔除。
     #[sqlx(default)]
     pub project_is_secret: bool,
+    /// v0.17：行级清单的勾选状态（JSON：{"条目文字": true}）。
+    /// 正文里只写 `- 文字` / `1. 文字`，不再出现 `[ ]`；旧数据的 `[x]` 由启动迁移搬进来。
+    #[sqlx(default)]
+    pub item_done: Option<String>,
 }
 
 /// 记录补丁：字段缺省 = 不改；`due_date` / `due_time` / `project_id` 显式 null = 清空。
@@ -69,6 +73,8 @@ pub struct EntryPatch {
     /// 契约明确：**不允许**通过 patch 修改 `parent_id`（层级只能走 create_child）。
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
     pub project_id: Option<Option<i64>>,
+    /// v0.17：行级清单勾选状态（整段 JSON 覆盖）；None = 不改。
+    pub item_done: Option<String>,
 }
 
 /// 项目（v0.4）。项目是最高层，不支持嵌套。

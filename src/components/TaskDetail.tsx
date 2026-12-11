@@ -2,7 +2,12 @@ import { GripVertical, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { imageFromClipboard, insertImageMarker, uploadImageFile } from "../lib/attachments";
-import { pruneTrailingEmptyItems, toggleListLine } from "../lib/checklist";
+import {
+  parseItemStates,
+  pruneItemStates,
+  pruneTrailingEmptyItems,
+  serializeItemStates,
+} from "../lib/checklist";
 import { cn } from "../lib/cn";
 import { dueLabel, timeOf } from "../lib/dates";
 import { Markdown } from "../lib/markdown";
@@ -80,7 +85,7 @@ export function TaskDetail() {
     }
   };
 
-  /** v0.15：正文改成「渲染 + 双击编辑」，保存时清掉末尾空清单项 */
+  /** v0.15：正文改成「渲染 + 双击编辑」，保存时清掉末尾空清单项与失效的勾选状态 */
   const commitBody = async () => {
     const next = pruneTrailingEmptyItems(title).trim();
     setEditingBody(false);
@@ -88,14 +93,16 @@ export function TaskDetail() {
       setTitle(entry.content);
       return;
     }
-    await patch({ content: next });
+    const states = pruneItemStates(parseItemStates(entry.itemDone), next);
+    await patch({ content: next, itemDone: serializeItemStates(states) });
   };
 
-  /** v0.15：勾选正文里的清单项（只改该行，不动父任务状态） */
-  const toggleBodyItem = async (lineIndex: number, _done: boolean) => {
-    const next = toggleListLine(entry.content, lineIndex);
-    if (next === entry.content) return;
-    await patch({ content: next });
+  /** v0.17：勾选正文里的清单项（状态存在 itemDone，不动父任务状态） */
+  const toggleBodyItem = async (text: string, done: boolean) => {
+    const states = { ...parseItemStates(entry.itemDone) };
+    if (done) states[text] = true;
+    else delete states[text];
+    await patch({ itemDone: serializeItemStates(states) });
   };
 
   const toggleComplete = async (checked: boolean) => {
@@ -221,7 +228,11 @@ export function TaskDetail() {
                 done && "text-ink-faint line-through",
               )}
             >
-              <Markdown text={entry.content} onToggleItem={toggleBodyItem} />
+              <Markdown
+                text={entry.content}
+                itemStates={entry.isTodo ? parseItemStates(entry.itemDone) : undefined}
+                onToggleItem={entry.isTodo ? toggleBodyItem : undefined}
+              />
             </div>
           )}
         </div>

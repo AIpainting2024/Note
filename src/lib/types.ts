@@ -23,6 +23,8 @@ export type Entry = {
   quadrant: number | null;
   /** v0.6：所属项目是否保密（锁定时前端据此隐藏） */
   projectIsSecret: boolean;
+  /** v0.17：行级清单勾选状态（JSON：{"条目文字": true}）；无勾选项时为 "{}" 或 null */
+  itemDone: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -34,6 +36,8 @@ export type EntryPatch = {
   dueTime?: string | null;
   isPinned?: boolean;
   projectId?: number | null;
+  /** v0.17：整段覆盖行级清单勾选状态（JSON 字符串） */
+  itemDone?: string;
 };
 
 export type SearchHit = {

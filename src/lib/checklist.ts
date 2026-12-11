@@ -1,15 +1,17 @@
 /**
- * v0.15 行级清单
+ * v0.17 行级清单
  *
- * 任务正文按行存储，清单项以 Markdown 任务列表的形式内嵌在正文里：
+ * 任务正文按行存储，清单项就是普通的列表行，**正文里不再出现方括号**：
  *
  *     整理周报
- *     - [ ] 汇总本周记录
- *     - [x] 补上风险口径
- *     1. [ ] 第一步
+ *     - 汇总本周记录
+ *     - 补上风险口径
+ *     1. 第一步
  *
- * 勾选状态直接写在 `[ ]` / `[x]` 上，不额外建表：渲染层把它变成「圆圈勾选」，
- * 编辑层在回车时自动补标记。所有可调参数集中在 CHECKLIST_CONFIG。
+ * 勾选状态不写在正文里，而是存在条目的 `itemDone` 字段
+ * （JSON：{"条目文字": true}），渲染层据此画圆圈、划线变灰。
+ * 旧版 `- [ ]` / `1. [x]` 由启动迁移转成上面的干净写法，这里只保留读取兜底。
+ * 所有可调参数集中在 CHECKLIST_CONFIG。
  */
 
 export type ListKind = "bullet" | "number";
@@ -19,30 +21,32 @@ export const CHECKLIST_CONFIG = {
   bulletPrefix: "- ",
   /** 有序列表前缀的分隔符（`2` + `. `） */
   numberSuffix: ". ",
-  /** 未勾选 / 已勾选的方括号内容 */
-  uncheckedBox: " ",
-  checkedBox: "x",
   /** 渲染时显示的原点符号 */
   bulletGlyph: "•",
   /** 标题行回车后默认开始的清单类型 */
   defaultKind: "bullet" as ListKind,
+  /** 旧版写在正文里的勾选标记（只读兼容，新数据不再生成） */
+  legacyChecked: "x",
 } as const;
 
 export type ListLine = {
   kind: ListKind;
   /** 数字序号；无序项为 null */
   number: number | null;
+  /** 旧版写在正文里的勾选状态；新格式恒为 false，真实状态看 itemDone */
   done: boolean;
+  /** 正文里是否带着旧版 `[ ]`（渲染时优先用 itemDone） */
+  inlineState: boolean;
   indent: string;
   text: string;
 };
 
-/** 带勾选框的清单项：`- [ ] 内容` / `12. [x] 内容` */
-const CHECKBOX_BULLET_RE = /^(\s*)[-*+]\s+\[([ xX])\]\s?(.*)$/;
-const CHECKBOX_NUMBER_RE = /^(\s*)(\d+)[.)]\s+\[([ xX])\]\s?(.*)$/;
-/** 没带勾选框的裸列表：用户手打「- 」「1. 」时，回车会把它升级成清单项 */
-const BARE_BULLET_RE = /^(\s*)[-*+]\s+(.*)$/;
-const BARE_NUMBER_RE = /^(\s*)(\d+)[.)]\s+(.*)$/;
+/** 旧版带勾选框的清单行：`- [ ] 内容` / `12. [x] 内容`（读取兜底） */
+const LEGACY_BULLET_RE = /^(\s*)[-*+]\s+\[([ xX])\]\s?(.*)$/;
+const LEGACY_NUMBER_RE = /^(\s*)(\d+)[.)]\s+\[([ xX])\]\s?(.*)$/;
+/** 新格式：`- 内容` / `12. 内容` */
+const PLAIN_BULLET_RE = /^(\s*)[-*+]\s+(.*)$/;
+const PLAIN_NUMBER_RE = /^(\s*)(\d+)[.)]\s+(.*)$/;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(value, max));
@@ -50,24 +54,48 @@ function clamp(value: number, min: number, max: number): number {
 
 /** 解析一行：是清单项就返回结构，否则 null */
 export function parseListLine(line: string): ListLine | null {
-  const numbered = CHECKBOX_NUMBER_RE.exec(line);
-  if (numbered) {
+  const legacyNumber = LEGACY_NUMBER_RE.exec(line);
+  if (legacyNumber) {
     return {
       kind: "number",
-      number: Number(numbered[2]),
-      done: numbered[3] !== " ",
-      indent: numbered[1],
-      text: numbered[4],
+      number: Number(legacyNumber[2]),
+      done: legacyNumber[3] !== " ",
+      inlineState: true,
+      indent: legacyNumber[1],
+      text: legacyNumber[4],
     };
   }
-  const bullet = CHECKBOX_BULLET_RE.exec(line);
+  const legacyBullet = LEGACY_BULLET_RE.exec(line);
+  if (legacyBullet) {
+    return {
+      kind: "bullet",
+      number: null,
+      done: legacyBullet[2] !== " ",
+      inlineState: true,
+      indent: legacyBullet[1],
+      text: legacyBullet[3],
+    };
+  }
+  const number = PLAIN_NUMBER_RE.exec(line);
+  if (number) {
+    return {
+      kind: "number",
+      number: Number(number[2]),
+      done: false,
+      inlineState: false,
+      indent: number[1],
+      text: number[3],
+    };
+  }
+  const bullet = PLAIN_BULLET_RE.exec(line);
   if (bullet) {
     return {
       kind: "bullet",
       number: null,
-      done: bullet[2] !== " ",
+      done: false,
+      inlineState: false,
       indent: bullet[1],
-      text: bullet[3],
+      text: bullet[2],
     };
   }
   return null;
@@ -77,28 +105,62 @@ export function isListLine(line: string): boolean {
   return parseListLine(line) !== null;
 }
 
-/** 按解析结果重新拼一行（勾选状态翻转时用） */
+/** 按解析结果重新拼一行（转换样式时用） */
 export function buildListLine(item: ListLine): string {
-  const box = item.done ? CHECKLIST_CONFIG.checkedBox : CHECKLIST_CONFIG.uncheckedBox;
   const prefix =
     item.kind === "number" && item.number != null
       ? `${item.indent}${item.number}${CHECKLIST_CONFIG.numberSuffix}`
       : `${item.indent}${CHECKLIST_CONFIG.bulletPrefix}`;
-  return `${prefix}[${box}]${item.text ? ` ${item.text}` : ""}`;
+  return `${prefix}${item.text}`;
 }
 
 /** 去掉一行的清单标记，得到纯文字（单行预览、搜索摘要用） */
 export function stripListMarkers(line: string): string {
   const parsed = parseListLine(line);
-  if (parsed) return parsed.text;
+  return parsed ? parsed.text : line;
+}
 
-  const bareBullet = BARE_BULLET_RE.exec(line);
-  if (bareBullet) return bareBullet[2];
+/** 勾选状态的键：条目文字（去掉首尾空白） */
+export function itemKey(text: string): string {
+  return text.trim();
+}
 
-  const bareNumber = BARE_NUMBER_RE.exec(line);
-  if (bareNumber) return bareNumber[3];
+/** 解析条目字段里的勾选状态（JSON），坏数据当作没有 */
+export function parseItemStates(raw: string | null | undefined): Record<string, boolean> {
+  if (!raw) return {};
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    const states: Record<string, boolean> = {};
+    for (const [key, done] of Object.entries(value as Record<string, unknown>)) {
+      if (done === true) states[key] = true;
+    }
+    return states;
+  } catch {
+    return {};
+  }
+}
 
-  return line;
+/** 序列化勾选状态；空状态直接存 `{}`，不存 null */
+export function serializeItemStates(states: Record<string, boolean>): string {
+  return JSON.stringify(states);
+}
+
+/** 只保留正文里还存在的条目的状态（删行/改字后清理陈旧键） */
+export function pruneItemStates(
+  states: Record<string, boolean>,
+  content: string,
+): Record<string, boolean> {
+  const alive = new Set<string>();
+  for (const line of content.split("\n")) {
+    const parsed = parseListLine(line);
+    if (parsed) alive.add(itemKey(parsed.text));
+  }
+  const next: Record<string, boolean> = {};
+  for (const [key, done] of Object.entries(states)) {
+    if (done && alive.has(key)) next[key] = true;
+  }
+  return next;
 }
 
 /** 任务标题 = 正文里第一行有内容的文字（侧边栏、日历格子、待办面板等处用） */
@@ -111,7 +173,7 @@ export function entryTitle(content: string): string {
 }
 
 /**
- * 整段转换样式（v0.16）：把所有清单行统一成 `kind`。
+ * 整段转换样式：把所有清单行统一成 `kind`。
  * 转数字时按连续块重新编号 1、2、3；转圆点时去掉序号。
  */
 export function convertListStyle(content: string, kind: ListKind): string {
@@ -133,18 +195,7 @@ export function convertListStyle(content: string, kind: ListKind): string {
     .join("\n");
 }
 
-/** 翻转第 index 行的勾选状态；不是清单行时原样返回 */
-export function toggleListLine(content: string, index: number): string {
-  const lines = content.split("\n");
-  const line = lines[index];
-  if (line == null) return content;
-  const parsed = parseListLine(line);
-  if (!parsed) return content;
-  lines[index] = buildListLine({ ...parsed, done: !parsed.done });
-  return lines.join("\n");
-}
-
-/** 保存前清理：去掉末尾空清单项（回车后还没打字的 `- [ ]`）与多余空行 */
+/** 保存前清理：去掉末尾空清单项（回车后还没打字的 `- `）与多余空行 */
 export function pruneTrailingEmptyItems(content: string): string {
   const lines = content.split("\n");
   while (lines.length > 0) {
@@ -158,14 +209,17 @@ export function pruneTrailingEmptyItems(content: string): string {
 }
 
 /** 统计清单进度（详情页/卡片上可显示 2/5） */
-export function checklistProgress(content: string): { total: number; done: number } {
+export function checklistProgress(
+  content: string,
+  states: Record<string, boolean> = {},
+): { total: number; done: number } {
   let total = 0;
   let done = 0;
   for (const line of content.split("\n")) {
     const parsed = parseListLine(line);
     if (!parsed) continue;
     total += 1;
-    if (parsed.done) done += 1;
+    if (states[itemKey(parsed.text)] ?? parsed.done) done += 1;
   }
   return { total, done };
 }
@@ -173,9 +227,8 @@ export function checklistProgress(content: string): { total: number; done: numbe
 /**
  * 回车时插入下一行：
  * - 清单项 → 延续同类型（数字序号 +1）
- * - 裸「- 」「1. 」→ 先把本行升级成带勾选框的清单项，再插入下一项
  * - 空清单项 → 退出清单（删掉标记，留一个空行）
- * - 其它（标题/段落）→ 开始一个新的清单项
+ * - 其它（标题/段落）→ 按当前选择的样式开始一个新的清单项
  */
 export function insertListBreak(
   content: string,
@@ -201,43 +254,17 @@ export function insertListBreak(
   if (parsed) {
     const nextPrefix =
       parsed.kind === "number" && parsed.number != null
-        ? `${parsed.indent}${parsed.number + 1}${CHECKLIST_CONFIG.numberSuffix}[${CHECKLIST_CONFIG.uncheckedBox}] `
-        : `${parsed.indent}${CHECKLIST_CONFIG.bulletPrefix}[${CHECKLIST_CONFIG.uncheckedBox}] `;
+        ? `${parsed.indent}${parsed.number + 1}${CHECKLIST_CONFIG.numberSuffix}`
+        : `${parsed.indent}${CHECKLIST_CONFIG.bulletPrefix}`;
     return {
       value: `${content.slice(0, safe)}\n${nextPrefix}${content.slice(safe)}`,
       caret: safe + 1 + nextPrefix.length,
     };
   }
 
-  // 裸列表：升级本行 + 插入下一项
-  const bareBullet = BARE_BULLET_RE.exec(line);
-  const bareNumber = BARE_NUMBER_RE.exec(line);
-  if (bareBullet || bareNumber) {
-    const indent = (bareBullet ?? bareNumber)![1];
-    const rest = bareBullet ? bareBullet[2] : bareNumber![3];
-    const numbered = Boolean(bareNumber);
-    const startNumber = bareNumber ? Number(bareNumber[2]) : null;
-    const currentLine = numbered
-      ? `${indent}${startNumber}${CHECKLIST_CONFIG.numberSuffix}[${CHECKLIST_CONFIG.uncheckedBox}]${rest ? ` ${rest}` : ""}`
-      : `${indent}${CHECKLIST_CONFIG.bulletPrefix}[${CHECKLIST_CONFIG.uncheckedBox}]${rest ? ` ${rest}` : ""}`;
-    const delta = currentLine.length - line.length;
-    const upgraded = content.slice(0, lineStart) + currentLine + content.slice(lineEnd);
-    const caretAfter = clamp(safe + delta, lineStart, lineStart + currentLine.length);
-    const nextPrefix =
-      numbered && startNumber != null
-        ? `${indent}${startNumber + 1}${CHECKLIST_CONFIG.numberSuffix}[${CHECKLIST_CONFIG.uncheckedBox}] `
-        : `${indent}${CHECKLIST_CONFIG.bulletPrefix}[${CHECKLIST_CONFIG.uncheckedBox}] `;
-    return {
-      value: `${upgraded.slice(0, caretAfter)}\n${nextPrefix}${upgraded.slice(caretAfter)}`,
-      caret: caretAfter + 1 + nextPrefix.length,
-    };
-  }
-
   // 普通行（标题/段落）：按当前选择的样式开始清单
   const nextPrefix =
-    defaultKind === "number"
-      ? `1${CHECKLIST_CONFIG.numberSuffix}[${CHECKLIST_CONFIG.uncheckedBox}] `
-      : `${CHECKLIST_CONFIG.bulletPrefix}[${CHECKLIST_CONFIG.uncheckedBox}] `;
+    defaultKind === "number" ? `1${CHECKLIST_CONFIG.numberSuffix}` : CHECKLIST_CONFIG.bulletPrefix;
   return {
     value: `${content.slice(0, safe)}\n${nextPrefix}${content.slice(safe)}`,
     caret: safe + 1 + nextPrefix.length,
